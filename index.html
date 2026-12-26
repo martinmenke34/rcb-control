@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#10141d">
+<title>RCB EV10K Pro – Control</title>
+<style>
+:root{color-scheme:dark;--bg:#10141d;--panel:#1a2230;--line:#303b4d;--muted:#9eacc0;--accent:#65d6a5;--warn:#ffc66d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f3f6fb;font:16px system-ui,-apple-system,sans-serif}
+main{max-width:680px;margin:auto;padding:20px 16px 40px}
+h1{font-size:23px;margin:4px 0}.sub{color:var(--muted);font-size:13px;margin:0 0 18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin:12px 0}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+button{border:0;border-radius:12px;padding:13px 15px;font-weight:700;font-size:15px;background:var(--accent);color:#08130f}
+button.secondary{background:#2b3749;color:#f3f6fb}button:disabled{opacity:.45}
+.status{color:var(--muted);font-size:13px;margin-top:8px}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metric{background:#121a26;border-radius:13px;padding:14px;min-height:94px}
+.metric small{color:var(--muted);display:block}.metric strong{font-size:27px;display:block;margin-top:6px}
+.metric em{font-size:13px;color:var(--muted);font-style:normal}
+.notice{border-left:3px solid var(--warn);padding:10px 12px;background:#29251d;border-radius:8px;color:#ffe0ad;font-size:13px;line-height:1.45}
+#log{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b1018;border-radius:10px;padding:12px;min-height:90px;max-height:300px;overflow:auto;font:12px ui-monospace,monospace;color:#c5d2e5}
+.pill{display:inline-block;background:#293747;color:#cfe4ff;border-radius:20px;padding:5px 9px;font-size:12px}
+footer{color:var(--muted);font-size:12px;line-height:1.5;margin-top:16px}
+</style>
+</head>
+<body><main>
+<div class="row"><div><h1>RCB EV10K Pro</h1><p class="sub">Bluetooth-Diagnose · iPhone / Bluefy</p></div><span class="pill" id="state">Nicht verbunden</span></div>
+<div class="card">
+ <div class="row"><button id="connect">Roller verbinden</button><button class="secondary" id="disconnect" disabled>Trennen</button></div>
+ <div class="status" id="device">Noch kein Roller verbunden.</div>
+</div>
+<div class="card">
+ <div class="metrics">
+  <div class="metric"><small>Geschwindigkeit</small><strong id="speed">—</strong><em>km/h · noch nicht entschlüsselt</em></div>
+  <div class="metric"><small>Akku</small><strong id="battery">—</strong><em>% · noch nicht entschlüsselt</em></div>
+  <div class="metric"><small>Gesamtstrecke</small><strong id="odo">—</strong><em>km · noch nicht entschlüsselt</em></div>
+  <div class="metric"><small>Verbindung</small><strong id="link">Aus</strong><em>BLE</em></div>
+ </div>
+</div>
+<div class="card">
+ <div class="row"><b>Live-Daten empfangen</b><button class="secondary" id="listen" disabled>Benachrichtigungen starten</button></div>
+ <p class="status">Die App liest nur die bekannte Daten-Characteristic. Sie sendet keine unbekannten Steuer- oder Tuning-Befehle.</p>
+</div>
+<div class="card">
+ <div class="row"><b>Empfangsprotokoll</b><div><button class="secondary" id="copy">Kopieren</button> <button class="secondary" id="clear">Leeren</button></div></div>
+ <pre id="log">Warte auf Verbindung…</pre>
+</div>
+<div class="notice">Wichtig: Dein bisheriger Scan hat den Tuya-Dienst FD50 und eine Notify-Characteristic gezeigt. Die empfangenen Daten waren verschlüsselt bzw. nicht als Messwerte erkennbar. Ohne den passenden Schlüssel und das bestätigte Datenformat kann diese App Geschwindigkeit und Akku noch nicht zuverlässig anzeigen. Sie erfindet keine Werte.</div>
+<footer>Bluetooth im Browser benötigt eine sichere HTTPS-Seite und einen Browser mit Web-Bluetooth-Unterstützung (z. B. Bluefy). Safari auf iOS unterstützt Web Bluetooth normalerweise nicht direkt. Ein lokal gespeichertes HTML-Dokument kann deshalb möglicherweise nicht verbinden.</footer>
+</main>
+<script>
+const SERVICE='0000fd50-0000-1000-8000-00805f9b34fb';
+const RX='00000002-0000-1001-8001-00805f9b07d0';
+/* RCB scan UUID as supplied by the user */
+const RX_ALT='00000002-0000-1001-8001-00805f9b07d0';
+let device=null,server=null,characteristic=null;
+const $=id=>document.getElementById(id);
+function log(s){$('log').textContent+=`\\n${new Date().toLocaleTimeString()}  ${s}`;$('log').scrollTop=$('log').scrollHeight}
+function setConnected(on){$('state').textContent=on?'Verbunden':'Nicht verbunden';$('link').textContent=on?'An':'Aus';$('disconnect').disabled=!on;$('listen').disabled=!on}
+function hex(buf){return [...new Uint8Array(buf)].map(x=>x.toString(16).padStart(2,'0')).join(' ').toUpperCase()}
+$('connect').onclick=async()=>{
+ try{
+  if(!navigator.bluetooth){log('Web Bluetooth nicht verfügbar. Bitte Bluefy mit HTTPS-Seite verwenden.');return}
+  log('Suche nach FD50…');
+  device=await navigator.bluetooth.requestDevice({filters:[{services:[SERVICE]}]});
+  device.addEventListener('gattserverdisconnected',()=>{setConnected(false);log('Bluetooth getrennt.')});
+  server=await device.gatt.connect();
+  const svc=await server.getPrimaryService(SERVICE);
+  try{characteristic=await svc.getCharacteristic(RX_ALT)}catch(e){characteristic=await svc.getCharacteristic(RX)}
+  $('device').textContent=device.name||'RCB-Gerät';
+  setConnected(true);log('Verbunden mit '+(device.name||'Bluetooth-Gerät'));
+  log('Daten-Characteristic gefunden: '+characteristic.uuid);
+ }catch(e){log('Verbindung fehlgeschlagen: '+e.message)}
+};
+$('disconnect').onclick=()=>{if(device?.gatt?.connected)device.gatt.disconnect()};
+$('listen').onclick=async()=>{
+ try{
+  await characteristic.startNotifications();
+  characteristic.addEventListener('characteristicvaluechanged',e=>{
+   const v=e.target.value;log('RX ('+v.byteLength+' B): '+hex(v.buffer.slice(v.byteOffset,v.byteOffset+v.byteLength)));
+  });
+  log('Benachrichtigungen aktiviert. Warte auf Roller-Daten…');
+  $('listen').disabled=true;
+ }catch(e){log('Notify-Fehler: '+e.message)}
+};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('log').textContent);log('Protokoll in Zwischenablage kopiert.')}catch(e){log('Kopieren nicht möglich: '+e.message)}};
+$('clear').onclick=()=>$('log').textContent='Protokoll geleert.';
+</script></body></html>
